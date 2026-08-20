@@ -4,13 +4,19 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 
 /**
- * A single PrismaClient per process.
+ * The database client.
  *
- * On Vercel each serverless invocation may reuse a warm container, so caching
- * on `globalThis` avoids exhausting connections during development
- * hot-reloads and in production cold-start churn.
+ * Created lazily, on the first actual query — not when this module is
+ * imported. Next.js imports every route's module graph at build time to
+ * collect page config, so an eager client would make `next build` fail on any
+ * machine without DATABASE_URL set, including CI. Building and connecting are
+ * separate concerns and this keeps them that way.
  *
- * Two drivers, picked from the connection string:
+ * One client per process, cached on `globalThis`. On Vercel a warm container
+ * is reused across invocations, so this avoids opening a new pool each time;
+ * in development it survives hot reloads.
+ *
+ * Two drivers, chosen from the connection string:
  *   - Neon hosts speak a WebSocket protocol that survives serverless cold
  *     starts, so production uses `@prisma/adapter-neon`.
  *   - A plain local Postgres (what `npm run db:start` gives you) speaks
@@ -19,9 +25,11 @@ import { PrismaClient } from "@/generated/prisma/client";
  */
 function createPrismaClient(): PrismaClient {
   const connectionString = process.env.DATABASE_URL;
+
   if (!connectionString) {
     throw new Error(
-      "DATABASE_URL is not set. Copy .env.example to .env.local and fill it in.",
+      "DATABASE_URL is not set. Locally: copy .env.example to .env.local. " +
+        "On Vercel: add it under Settings → Environment Variables.",
     );
   }
 
@@ -35,9 +43,8 @@ function createPrismaClient(): PrismaClient {
         // PGlite — an embedded engine that serves one connection at a time.
         // A page firing eight queries in a Promise.all otherwise kills the
         // connection mid-flight ("Connection terminated unexpectedly"), so
-        // the pool is pinned to one and queries queue instead. This costs a
-        // little local latency and applies only to development; production
-        // runs on Neon, which pools properly.
+        // the pool is pinned to one and queries queue instead. Development
+        // only; Neon pools properly.
         max: 1,
         idleTimeoutMillis: 30_000,
         connectionTimeoutMillis: 15_000,
@@ -54,8 +61,22 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
 };
 
-export const prisma = globalForPrisma.prisma ?? createPrismaClient();
-
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
+function getClient(): PrismaClient {
+  if (!globalForPrisma.prisma) {
+    globalForPrisma.prisma = createPrismaClient();
+  }
+  return globalForPrisma.prisma;
 }
+
+/**
+ * Behaves exactly like a PrismaClient. The proxy defers construction to the
+ * first property access, which is what makes the laziness above invisible to
+ * every call site.
+ */
+export const prisma = new Proxy({} as PrismaClient, {
+  get(_target, property) {
+    const client = getClient();
+    const value = Reflect.get(client, property, client) as unknown;
+    return typeof value === "function" ? value.bind(client) : value;
+  },
+});
