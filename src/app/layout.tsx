@@ -7,7 +7,7 @@ import { BottomNav } from "@/components/shell/bottom-nav";
 import { TopBar } from "@/components/shell/top-bar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { getSessionUser } from "@/lib/authz";
-import { appDatabaseUrl } from "@/lib/db-url";
+import { missingCoreConfig } from "@/lib/db-url";
 import { countUnreadMessages } from "@/lib/queries/messages";
 import { publicEnv } from "@/lib/public-env";
 
@@ -52,20 +52,23 @@ export default async function RootLayout({
 }: {
   children: ReactNode;
 }) {
-  // Checked before anything queries. A deployment with no database would
-  // otherwise answer every request with a stack trace; this explains itself
-  // instead, and costs one environment lookup once the database is set.
-  const configured = appDatabaseUrl() !== null;
+  // Checked before anything queries or authenticates. A deployment missing the
+  // database would otherwise 500 on the first query, and one missing
+  // AUTH_SECRET would throw an opaque OAuth error at sign-in; this explains
+  // itself instead. Costs one environment lookup once everything is set. The
+  // proxy already redirects to /setup, so this is the belt to that braces —
+  // it also covers any request that reaches a page without passing the proxy.
+  const missing = missingCoreConfig();
 
-  const user = configured ? await getSessionUser() : null;
+  const user = missing === null ? await getSessionUser() : null;
   const unreadCount =
     user?.status === "ACTIVE" ? await countUnreadMessages(user.id) : 0;
 
-  if (!configured) {
+  if (missing !== null) {
     return (
       <html lang="en" suppressHydrationWarning className="h-full">
         <body>
-          <SetupRequired />
+          <SetupRequired reason={missing} />
         </body>
       </html>
     );

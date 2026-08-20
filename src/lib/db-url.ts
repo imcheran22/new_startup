@@ -61,6 +61,29 @@ export function appDatabaseUrl(): string | null {
   return firstSet(POOLED_KEYS)?.url ?? null;
 }
 
+/**
+ * What core configuration, if any, is missing for the app to run at all.
+ *
+ * The database and AUTH_SECRET are both hard requirements: without the first
+ * every page 500s on its first query, and without the second Auth.js throws a
+ * `Configuration` error the moment anyone tries to sign in — surfacing as an
+ * opaque "There was a problem with the server configuration" from the OAuth
+ * callback, with nothing pointing at the cause. Rather than let either fail at
+ * the point of use, `src/proxy.ts` checks this first and shows the setup
+ * screen, which names exactly what to set.
+ *
+ * AUTH_SECRET is read by name here because that is the name Auth.js itself
+ * reads; a value under any other spelling would satisfy this check but not
+ * Auth.js, so only the real name counts.
+ */
+export function missingCoreConfig(): "database" | "auth-secret" | null {
+  if (appDatabaseUrl() === null) return "database";
+  if (!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length === 0) {
+    return "auth-secret";
+  }
+  return null;
+}
+
 export type MigrationUrl =
   | { url: string; problem: null }
   | { url: null; problem: string };

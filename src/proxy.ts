@@ -2,7 +2,7 @@ import NextAuth from "next-auth";
 import type { NextRequest } from "next/server";
 
 import authConfig, { isPublicPath } from "@/lib/auth.config";
-import { appDatabaseUrl } from "@/lib/db-url";
+import { missingCoreConfig } from "@/lib/db-url";
 
 /**
  * Coarse redirect layer — NOT the security boundary.
@@ -52,16 +52,17 @@ const authProxy = auth((req) => {
  * Short-circuiting in the root layout is not enough: a page's own server
  * component still executes, so the public landing page queried for its stats
  * and answered 500 while the layout was busy rendering the setup screen.
- * Here nothing downstream runs at all — no page, no auth (which would want
- * AUTH_SECRET, likely also missing on a half-configured deployment).
+ * Here nothing downstream runs at all — no page, and no auth, which is the
+ * point for the AUTH_SECRET case: letting the request reach the OAuth callback
+ * is exactly what produces the opaque "server configuration" error.
  *
- * Costs one environment lookup per request once the database is set.
+ * Costs one environment lookup per request once everything is set.
  */
 export default function proxy(
   req: NextRequest,
   ctx: { params?: Promise<unknown> },
 ) {
-  if (appDatabaseUrl() === null) {
+  if (missingCoreConfig() !== null) {
     if (req.nextUrl.pathname === "/setup") return;
     return Response.redirect(new URL("/setup", req.nextUrl.origin));
   }

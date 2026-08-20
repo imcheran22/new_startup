@@ -26,6 +26,12 @@ export function isPublicPath(pathname: string): boolean {
 
 export const authConfig = {
   session: { strategy: "jwt" },
+  // Trust the deployment's own host header. On Vercel this is auto-detected
+  // from the VERCEL env var, but setting it explicitly means the app also
+  // works on a custom domain, a preview alias, or anywhere else the request
+  // arrives on a host Auth.js has not been told about — without it those
+  // surface as an `UntrustedHost` configuration error at the callback.
+  trustHost: true,
   pages: {
     signIn: "/signin",
     error: "/signin",
