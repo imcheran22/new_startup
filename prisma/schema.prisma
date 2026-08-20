@@ -1,0 +1,818 @@
+// Community Marketplace + Matrimony Platform
+// PROPOSED SCHEMA — not yet migrated. Review before `prisma migrate dev`.
+//
+// Conventions:
+//   - cuid() string ids everywhere (safe in URLs, no enumeration)
+//   - money stored as integer minor units (paise) + currency code, never Float
+//   - state moves through status enums rather than row deletion (moderation trail)
+//   - every column users can filter on has an explicit @@index
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum Role {
+  MEMBER
+  MODERATOR
+  ADMIN
+}
+
+/// Lifecycle of a member account. PENDING accounts can sign in but see only
+/// a "waiting for approval" shell — they cannot browse or be browsed.
+enum MemberStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  REJECTED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum MaritalStatus {
+  NEVER_MARRIED
+  DIVORCED
+  WIDOWED
+  SEPARATED
+}
+
+enum EducationLevel {
+  SCHOOL
+  DIPLOMA
+  BACHELORS
+  MASTERS
+  DOCTORATE
+  PROFESSIONAL
+  OTHER
+}
+
+enum IncomeBand {
+  UNDER_3L
+  L3_6
+  L6_10
+  L10_15
+  L15_25
+  L25_50
+  ABOVE_50L
+  PREFER_NOT_TO_SAY
+}
+
+enum Diet {
+  VEGETARIAN
+  EGGETARIAN
+  NON_VEGETARIAN
+  VEGAN
+}
+
+/// Who operates the matrimony profile day to day.
+enum ProfileManagedBy {
+  SELF
+  PARENT
+  SIBLING
+  RELATIVE
+  GUARDIAN
+}
+
+enum ProfileVisibility {
+  HIDDEN
+  ACTIVE
+  PAUSED
+}
+
+/// Photo access tier. Enforced server-side in the image route, not by CSS.
+enum PhotoPrivacy {
+  PUBLIC
+  BLURRED
+  MATCH_ONLY
+}
+
+enum InterestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+}
+
+enum VouchStatus {
+  PENDING
+  CONFIRMED
+  DECLINED
+  EXPIRED
+}
+
+enum ConversationType {
+  MATRIMONY
+  MARKETPLACE
+}
+
+enum CategoryKind {
+  MARKETPLACE
+  BUSINESS
+}
+
+enum TradeType {
+  SELL
+  TRADE
+  SERVICE
+}
+
+enum ListingStatus {
+  DRAFT
+  ACTIVE
+  SOLD
+  TRADED
+  EXPIRED
+  REMOVED
+}
+
+enum TransactionSide {
+  BUYER
+  SELLER
+}
+
+enum BusinessStatus {
+  PENDING
+  ACTIVE
+  HIDDEN
+  REJECTED
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+  COMPLETED
+}
+
+enum RsvpStatus {
+  GOING
+  MAYBE
+  NOT_GOING
+}
+
+enum ReportTargetType {
+  USER
+  PROFILE
+  LISTING
+  MESSAGE
+  BUSINESS
+  EVENT
+}
+
+enum ReportReason {
+  FAKE_PROFILE
+  HARASSMENT
+  SPAM
+  SCAM
+  INAPPROPRIATE_CONTENT
+  WRONG_INFORMATION
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWING
+  ACTIONED
+  DISMISSED
+}
+
+// ============================================================
+// IDENTITY & TRUST
+// ============================================================
+
+model User {
+  id    String  @id @default(cuid())
+  /// E.164 format, e.g. +919876543210. Primary login identifier.
+  phone String? @unique
+  email String? @unique
+  name  String
+
+  phoneVerifiedAt DateTime?
+  /// Auth.js expects this exact field name for email verification.
+  emailVerified   DateTime?
+  image           String?
+
+  dob    DateTime? @db.Date
+  gender Gender?
+
+  role   Role         @default(MEMBER)
+  status MemberStatus @default(PENDING)
+
+  // --- trust graph ---
+  communityVerified Boolean   @default(false)
+  verifiedById      String?
+  verifiedAt        DateTime?
+  /// Placeholder. The scoring algorithm is deliberately deferred; Phase 1
+  /// only captures the graph data needed to compute it later.
+  trustScore        Int       @default(0)
+
+  // --- community tagging ---
+  subCommunity String?
+  nativePlace  String?
+  chapterId    String?
+
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  lastActiveAt DateTime?
+
+  // --- relations ---
+  chapter         Chapter? @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  verifiedBy      User?    @relation("MemberVerification", fields: [verifiedById], references: [id], onDelete: SetNull)
+  verifiedMembers User[]   @relation("MemberVerification")
+
+  profile         Profile?  @relation("ProfileOwner")
+  managedProfiles Profile[] @relation("ProfileManager")
+
+  accounts Account[]
+  sessions Session[]
+
+  invitesCreated   InviteCode[]      @relation("InviteCreator")
+  inviteRedemption InviteRedemption?
+  vouchesGiven     VouchRequest[]    @relation("Voucher")
+  vouchesReceived  VouchRequest[]    @relation("Vouchee")
+
+  interestsSent     Interest[] @relation("InterestFrom")
+  interestsReceived Interest[] @relation("InterestTo")
+
+  conversationsStarted Conversation[]            @relation("ConversationInitiator")
+  conversations        ConversationParticipant[]
+  messages             Message[]
+
+  listings        Listing[]
+  ratingsGiven    TransactionRating[] @relation("Rater")
+  ratingsReceived TransactionRating[] @relation("Ratee")
+
+  businesses         Business[]  @relation("BusinessOwner")
+  businessesVerified Business[]  @relation("BusinessVerifier")
+  eventsOrganized    Event[]
+  rsvps              EventRsvp[]
+
+  reportsFiled    Report[]   @relation("Reporter")
+  reportsHandled  Report[]   @relation("ReportHandler")
+  auditLogEntries AuditLog[]
+
+  @@index([status, communityVerified])
+  @@index([chapterId])
+  @@index([subCommunity])
+  @@index([createdAt])
+}
+
+/// City / region chapters. Filters matrimony, marketplace, directory and events.
+model Chapter {
+  id      String  @id @default(cuid())
+  slug    String  @unique
+  name    String
+  city    String
+  state   String?
+  country String  @default("IN")
+  active  Boolean @default(true)
+
+  createdAt DateTime @default(now())
+
+  users               User[]
+  listings            Listing[]
+  businesses          Business[]
+  events              Event[]
+  preferredByProfiles Profile[] @relation("ProfilePreferredChapters")
+}
+
+/// Invite codes are the primary path into the community. No open signup.
+model InviteCode {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  createdById String
+  maxUses     Int       @default(1)
+  usedCount   Int       @default(0)
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  /// Free-text reminder for the inviter: "cousin, Chennai".
+  note        String?
+
+  createdAt DateTime @default(now())
+
+  createdBy   User               @relation("InviteCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  redemptions InviteRedemption[]
+
+  @@index([createdById])
+}
+
+model InviteRedemption {
+  id           String @id @default(cuid())
+  inviteCodeId String
+  /// One redemption per user — you enter the community exactly once.
+  userId       String @unique
+
+  createdAt DateTime @default(now())
+
+  inviteCode InviteCode @relation(fields: [inviteCodeId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([inviteCodeId])
+}
+
+/// The trust-graph edge. Created when A invites B, confirmed when A affirms
+/// "I know this person from the community" after B completes signup.
+model VouchRequest {
+  id        String      @id @default(cuid())
+  voucherId String
+  voucheeId String
+  status    VouchStatus @default(PENDING)
+  /// How the voucher knows them: "family", "temple", "school".
+  relationshipNote String?
+
+  createdAt   DateTime  @default(now())
+  respondedAt DateTime?
+
+  voucher User @relation("Voucher", fields: [voucherId], references: [id], onDelete: Cascade)
+  vouchee User @relation("Vouchee", fields: [voucheeId], references: [id], onDelete: Cascade)
+
+  @@unique([voucherId, voucheeId])
+  @@index([voucheeId, status])
+  @@index([status])
+}
+
+// ============================================================
+// AUTH (Auth.js / NextAuth)
+// ============================================================
+
+/// Short-lived phone OTP challenges. The code is stored HMAC-hashed, never plaintext.
+model OtpRequest {
+  id       String @id @default(cuid())
+  phone    String
+  codeHash String
+
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  consumedAt DateTime?
+  /// Hashed request IP, for abuse throttling without storing raw IPs.
+  ipHash     String?
+
+  createdAt DateTime @default(now())
+
+  @@index([phone, createdAt])
+  @@index([expiresAt])
+}
+
+/// Reserved for the Phase 2 email / social fallback login. Unused while phone
+/// OTP + JWT sessions are the only path, but present so adding OAuth later is
+/// a code change rather than a migration.
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ============================================================
+// MATRIMONY
+// ============================================================
+
+model Profile {
+  id     String @id @default(cuid())
+  userId String @unique
+
+  // --- education & career ---
+  education      String?
+  educationLevel EducationLevel?
+  profession     String?
+  employer       String?
+  incomeBand     IncomeBand?
+  /// Income is hidden by default; the owner opts in to showing it.
+  incomeVisible  Boolean         @default(false)
+
+  // --- personal ---
+  heightCm      Int?
+  maritalStatus MaritalStatus?
+  diet          Diet?
+  aboutMe       String?
+
+  // --- family ---
+  fatherName       String?
+  fatherOccupation String?
+  motherName       String?
+  motherOccupation String?
+  brothersCount    Int?
+  sistersCount     Int?
+  familyNote       String?
+
+  // --- partner preferences ---
+  prefAgeMin          Int?
+  prefAgeMax          Int?
+  prefHeightMinCm     Int?
+  prefHeightMaxCm     Int?
+  prefEducationLevels EducationLevel[]
+  prefMaritalStatuses MaritalStatus[]
+  prefSubCommunities  String[]
+  prefNote            String?
+
+  visibility ProfileVisibility @default(HIDDEN)
+  /// 0-100, recomputed on save. Drives the dashboard progress bar.
+  completeness Int             @default(0)
+
+  // --- parent / family proxy ---
+  managedByType   ProfileManagedBy @default(SELF)
+  managedByUserId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user          User      @relation("ProfileOwner", fields: [userId], references: [id], onDelete: Cascade)
+  managedByUser User?     @relation("ProfileManager", fields: [managedByUserId], references: [id], onDelete: SetNull)
+  prefChapters  Chapter[] @relation("ProfilePreferredChapters")
+
+  photos    ProfilePhoto[]
+  horoscope Horoscope?
+
+  @@index([visibility])
+  @@index([educationLevel])
+  @@index([heightCm])
+}
+
+model ProfilePhoto {
+  id        String @id @default(cuid())
+  profileId String
+
+  /// Object-storage key. Deliberately not a public URL — photos are served
+  /// through an authorising route that checks PhotoPrivacy.
+  storageKey     String
+  /// Pre-generated low-res blurred derivative, safe to show to anyone.
+  blurStorageKey String?
+  privacy        PhotoPrivacy @default(MATCH_ONLY)
+  isPrimary      Boolean      @default(false)
+  sortOrder      Int          @default(0)
+  width          Int?
+  height         Int?
+
+  createdAt DateTime @default(now())
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, sortOrder])
+}
+
+/// Optional module. The MVP stores the data only — matching logic is Phase 3+.
+model Horoscope {
+  id        String @id @default(cuid())
+  profileId String @unique
+
+  birthStar  String?
+  rashi      String?
+  lagnam     String?
+  gothram    String?
+  birthTime  String?
+  birthPlace String?
+  doshamNote String?
+  notes      String?
+  /// Horoscope details are shown only after a mutual match by default.
+  visibleToMatchesOnly Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model Interest {
+  id         String         @id @default(cuid())
+  fromUserId String
+  toUserId   String
+  status     InterestStatus @default(PENDING)
+  message    String?
+
+  createdAt      DateTime  @default(now())
+  respondedAt    DateTime?
+  /// Set only when the interest is accepted. Gates both chat and photo unlocking.
+  chatUnlockedAt DateTime?
+
+  fromUser     User          @relation("InterestFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser       User          @relation("InterestTo", fields: [toUserId], references: [id], onDelete: Cascade)
+  conversation Conversation?
+
+  @@unique([fromUserId, toUserId])
+  @@index([toUserId, status])
+  @@index([fromUserId, status])
+}
+
+// ============================================================
+// SHARED CHAT (matrimony + marketplace use the same tables)
+// ============================================================
+
+model Conversation {
+  id   String           @id @default(cuid())
+  type ConversationType
+
+  /// Exactly one of these is set, depending on `type`.
+  interestId  String? @unique
+  listingId   String?
+  initiatorId String
+
+  createdAt     DateTime  @default(now())
+  lastMessageAt DateTime?
+  closedAt      DateTime?
+
+  interest     Interest?                 @relation(fields: [interestId], references: [id], onDelete: Cascade)
+  listing      Listing?                  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  initiator    User                      @relation("ConversationInitiator", fields: [initiatorId], references: [id], onDelete: Cascade)
+  participants ConversationParticipant[]
+  messages     Message[]
+
+  /// One thread per (listing, enquirer) — re-opening reuses the thread.
+  @@unique([listingId, initiatorId])
+  @@index([lastMessageAt])
+}
+
+model ConversationParticipant {
+  conversationId String
+  userId         String
+  lastReadAt     DateTime?
+  joinedAt       DateTime  @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id             String @id @default(cuid())
+  conversationId String
+  senderId       String
+  body           String
+
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+  /// Moderation or sender removal. The row is kept for the audit trail.
+  deletedAt DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+// ============================================================
+// MARKETPLACE
+// ============================================================
+
+/// Admin-managed taxonomy shared by marketplace listings and the business
+/// directory, distinguished by `kind`.
+model Category {
+  id        String       @id @default(cuid())
+  slug      String       @unique
+  name      String
+  kind      CategoryKind
+  parentId  String?
+  sortOrder Int          @default(0)
+  active    Boolean      @default(true)
+
+  parent     Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children   Category[] @relation("CategoryTree")
+  listings   Listing[]
+  businesses Business[]
+
+  @@index([kind, sortOrder])
+}
+
+model Listing {
+  id          String @id @default(cuid())
+  sellerId    String
+  title       String
+  description String
+  categoryId  String
+
+  tradeType TradeType @default(SELL)
+  /// Minor units (paise). Null for TRADE listings or "price on request".
+  priceMinor Int?
+  currency   String    @default("INR")
+  negotiable Boolean   @default(false)
+  /// What the seller wants in exchange, for TRADE listings.
+  tradeWanted String?
+
+  status       ListingStatus @default(DRAFT)
+  chapterId    String?
+  locationText String?
+  viewCount    Int           @default(0)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  expiresAt DateTime?
+  soldAt    DateTime?
+
+  seller        User                @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  category      Category            @relation(fields: [categoryId], references: [id])
+  chapter       Chapter?            @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  images        ListingImage[]
+  conversations Conversation[]
+  ratings       TransactionRating[]
+
+  @@index([status, createdAt])
+  @@index([categoryId, status])
+  @@index([chapterId, status])
+  @@index([sellerId])
+}
+
+model ListingImage {
+  id         String @id @default(cuid())
+  listingId  String
+  storageKey String
+  sortOrder  Int    @default(0)
+  width      Int?
+  height     Int?
+
+  createdAt DateTime @default(now())
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, sortOrder])
+}
+
+/// Ratings are creatable only by the two parties of a listing that was marked
+/// sold or traded — there is no open review system.
+model TransactionRating {
+  id        String          @id @default(cuid())
+  listingId String
+  raterId   String
+  rateeId   String
+  raterSide TransactionSide
+  stars     Int
+  comment   String?
+
+  createdAt DateTime @default(now())
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  rater   User    @relation("Rater", fields: [raterId], references: [id], onDelete: Cascade)
+  ratee   User    @relation("Ratee", fields: [rateeId], references: [id], onDelete: Cascade)
+
+  @@unique([listingId, raterId])
+  @@index([rateeId])
+}
+
+// ============================================================
+// COMMUNITY DIRECTORY
+// ============================================================
+
+model Business {
+  id          String  @id @default(cuid())
+  ownerId     String
+  name        String
+  categoryId  String
+  description String?
+
+  phone     String?
+  email     String?
+  website   String?
+  address   String?
+  chapterId String?
+
+  status BusinessStatus @default(PENDING)
+  /// Directory-level verification, separate from the owner's member badge.
+  verified     Boolean   @default(false)
+  verifiedAt   DateTime?
+  verifiedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner      User     @relation("BusinessOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  verifiedBy User?    @relation("BusinessVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+  category   Category @relation(fields: [categoryId], references: [id])
+  chapter    Chapter? @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+
+  @@index([status, categoryId])
+  @@index([chapterId])
+  @@index([ownerId])
+}
+
+model Event {
+  id          String @id @default(cuid())
+  title       String
+  slug        String @unique
+  description String
+  organizerId String
+
+  startsAt      DateTime
+  endsAt        DateTime?
+  locationText  String?
+  chapterId     String?
+  capacity      Int?
+  coverImageKey String?
+
+  status EventStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organizer User        @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+  chapter   Chapter?    @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  rsvps     EventRsvp[]
+
+  @@index([status, startsAt])
+  @@index([chapterId, startsAt])
+}
+
+model EventRsvp {
+  id      String     @id @default(cuid())
+  eventId String
+  userId  String
+  status  RsvpStatus @default(GOING)
+  guests  Int        @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@index([userId])
+}
+
+// ============================================================
+// MODERATION & AUDIT
+// ============================================================
+
+/// Reports use a loose (targetType, targetId) pair rather than six nullable
+/// FKs. This is an admin queue, not a hot path — resolution happens in code.
+model Report {
+  id         String           @id @default(cuid())
+  reporterId String
+  targetType ReportTargetType
+  targetId   String
+  reason     ReportReason
+  details    String?
+
+  status         ReportStatus @default(OPEN)
+  handledById    String?
+  handledAt      DateTime?
+  resolutionNote String?
+
+  createdAt DateTime @default(now())
+
+  reporter  User  @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  handledBy User? @relation("ReportHandler", fields: [handledById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+}
+
+/// Append-only record of privileged actions (approvals, bans, verifications).
+model AuditLog {
+  id         String  @id @default(cuid())
+  actorId    String?
+  action     String
+  targetType String?
+  targetId   String?
+  metadata   Json?
+
+  createdAt DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+}

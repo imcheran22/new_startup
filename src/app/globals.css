@@ -1,0 +1,183 @@
+@import "tailwindcss";
+
+/* next-themes writes `class="dark"` on <html>, so the dark variant keys off
+   that rather than prefers-color-scheme. Keeps the toggle authoritative. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------------------------------------------------------------------
+   Palette
+   Warm neutrals rather than blue-grey: this is a wedding and community
+   product, and cool greys read clinical next to photographs of people.
+   One confident accent (deep wine) carries every action; gold is reserved
+   for trust marks so it keeps its meaning.
+   --------------------------------------------------------------------- */
+
+:root {
+  --bg: #faf8f5;
+  --bg-subtle: #f3efe9;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+
+  --text: #1a1614;
+  --text-muted: #6f665d;
+  --text-faint: #9a9088;
+
+  --line: #e8e1d7;
+  --line-strong: #d8cfc2;
+
+  --brand: #8c2f3f;
+  --brand-hover: #772836;
+  --brand-soft: #f7ecee;
+  --on-brand: #fffaf7;
+
+  --gold: #a8842c;
+  --gold-soft: #f8f1de;
+
+  --positive: #2f6f4e;
+  --positive-soft: #e8f4ed;
+  --critical: #a3251d;
+  --critical-soft: #fbeceb;
+
+  --shadow-sm: 0 1px 2px rgb(26 22 20 / 0.05);
+  --shadow-md: 0 4px 16px -4px rgb(26 22 20 / 0.1);
+  --shadow-lg: 0 16px 48px -12px rgb(26 22 20 / 0.18);
+}
+
+.dark {
+  --bg: #100e0d;
+  --bg-subtle: #171413;
+  --surface: #1a1716;
+  --surface-raised: #221e1c;
+
+  --text: #f2ece5;
+  --text-muted: #a79c92;
+  --text-faint: #7d736a;
+
+  --line: #2c2724;
+  --line-strong: #3d3733;
+
+  --brand: #e08c9c;
+  --brand-hover: #eda1af;
+  --brand-soft: #2a1a1e;
+  --on-brand: #1a0d11;
+
+  --gold: #d9b45c;
+  --gold-soft: #2a2318;
+
+  --positive: #6ec294;
+  --positive-soft: #14251d;
+  --critical: #f0a09a;
+  --critical-soft: #2a1614;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 4px 16px -4px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 16px 48px -12px rgb(0 0 0 / 0.6);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-subtle: var(--bg-subtle);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-text-faint: var(--text-faint);
+
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-on-brand: var(--on-brand);
+
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+
+  --color-positive: var(--positive);
+  --color-positive-soft: var(--positive-soft);
+  --color-critical: var(--critical);
+  --color-critical-soft: var(--critical-soft);
+
+  --font-sans: var(--font-geist-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-geist-mono);
+
+  --shadow-card: var(--shadow-sm);
+  --shadow-float: var(--shadow-md);
+  --shadow-modal: var(--shadow-lg);
+}
+
+/* ---------------------------------------------------------------------
+   Base
+   --------------------------------------------------------------------- */
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Display face, used only for large headings. Sparingly is the point —
+   it is what makes a page feel considered rather than generated. */
+.font-display {
+  font-family: var(--font-display), Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Stop iOS Safari zooming when a text input is focused. This app is used
+   overwhelmingly on phones and the zoom makes forms feel broken. */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Room for the fixed bottom tab bar, including the home-indicator inset. */
+.pb-safe {
+  padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+}
+
+.bottom-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@media (min-width: 768px) {
+  .pb-safe {
+    padding-bottom: 0;
+  }
+}
+
+/* Horizontal filter rails: scrollable, but without a visible scrollbar. */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
