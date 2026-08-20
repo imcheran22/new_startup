@@ -22,8 +22,8 @@
     "db:seed": "tsx scripts/seed.ts",
     "db:reset": "prisma migrate reset --force",
     "import:members": "tsx scripts/import-members.ts",
-    "check:db-env": "tsx scripts/check-db-env.ts",
-    "vercel-build": "npm run check:db-env && prisma migrate deploy && next build"
+    "db:migrate:vercel": "tsx scripts/migrate-deploy.ts",
+    "vercel-build": "npm run db:migrate:vercel && next build"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.3",

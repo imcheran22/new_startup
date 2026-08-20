@@ -7,8 +7,11 @@ import { BottomNav } from "@/components/shell/bottom-nav";
 import { TopBar } from "@/components/shell/top-bar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { getSessionUser } from "@/lib/authz";
+import { appDatabaseUrl } from "@/lib/db-url";
 import { countUnreadMessages } from "@/lib/queries/messages";
 import { publicEnv } from "@/lib/public-env";
+
+import { SetupRequired } from "./setup-required";
 
 import "./globals.css";
 
@@ -49,9 +52,24 @@ export default async function RootLayout({
 }: {
   children: ReactNode;
 }) {
-  const user = await getSessionUser();
+  // Checked before anything queries. A deployment with no database would
+  // otherwise answer every request with a stack trace; this explains itself
+  // instead, and costs one environment lookup once the database is set.
+  const configured = appDatabaseUrl() !== null;
+
+  const user = configured ? await getSessionUser() : null;
   const unreadCount =
     user?.status === "ACTIVE" ? await countUnreadMessages(user.id) : 0;
+
+  if (!configured) {
+    return (
+      <html lang="en" suppressHydrationWarning className="h-full">
+        <body>
+          <SetupRequired />
+        </body>
+      </html>
+    );
+  }
 
   return (
     <html

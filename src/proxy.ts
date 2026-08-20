@@ -1,6 +1,8 @@
 import NextAuth from "next-auth";
+import type { NextRequest } from "next/server";
 
 import authConfig, { isPublicPath } from "@/lib/auth.config";
+import { appDatabaseUrl } from "@/lib/db-url";
 
 /**
  * Coarse redirect layer — NOT the security boundary.
@@ -13,7 +15,7 @@ import authConfig, { isPublicPath } from "@/lib/auth.config";
  */
 const { auth } = NextAuth(authConfig);
 
-export default auth((req) => {
+const authProxy = auth((req) => {
   const { pathname, search } = req.nextUrl;
 
   if (isPublicPath(pathname)) return;
@@ -43,6 +45,32 @@ export default auth((req) => {
     return Response.redirect(new URL("/", req.nextUrl.origin));
   }
 });
+
+/**
+ * Guard the unconfigured case before anything else runs.
+ *
+ * Short-circuiting in the root layout is not enough: a page's own server
+ * component still executes, so the public landing page queried for its stats
+ * and answered 500 while the layout was busy rendering the setup screen.
+ * Here nothing downstream runs at all — no page, no auth (which would want
+ * AUTH_SECRET, likely also missing on a half-configured deployment).
+ *
+ * Costs one environment lookup per request once the database is set.
+ */
+export default function proxy(
+  req: NextRequest,
+  ctx: { params?: Promise<unknown> },
+) {
+  if (appDatabaseUrl() === null) {
+    if (req.nextUrl.pathname === "/setup") return;
+    return Response.redirect(new URL("/setup", req.nextUrl.origin));
+  }
+
+  return (authProxy as unknown as (r: NextRequest, c: typeof ctx) => unknown)(
+    req,
+    ctx,
+  );
+}
 
 export const config = {
   // Skip Next internals and static assets; match everything else.
