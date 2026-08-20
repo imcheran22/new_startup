@@ -4,6 +4,7 @@ import Google from "next-auth/providers/google";
 
 import { authConfig } from "@/lib/auth.config";
 import { devLoginEnabled, devLoginProvider } from "@/lib/auth-dev";
+import { claimFirstAdmin } from "@/lib/bootstrap";
 import { createMemberFromInvite } from "@/lib/invites";
 import { prisma } from "@/lib/prisma";
 import { verifyOtp } from "@/lib/otp";
@@ -159,9 +160,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         select: { status: true },
       });
 
-      // Membership is by invitation. A valid Google account is not a ticket
-      // in — but arriving with a valid invite code is, into the waiting room.
       if (!existing) {
+        // A brand new deployment has no admin yet, and no way to make one
+        // without a terminal. BOOTSTRAP_ADMIN_EMAIL closes that gap once.
+        if (await claimFirstAdmin(email)) return true;
+
+        // Otherwise membership is by invitation. A valid Google account is
+        // not a ticket in — but a valid invite code is, into the waiting room.
         const joined = await createMemberFromInvite({
           email,
           name: typeof profile?.name === "string" ? profile.name : null,

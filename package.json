@@ -18,7 +18,8 @@
     "db:stop": "prisma dev stop community",
     "db:seed": "tsx scripts/seed.ts",
     "db:reset": "prisma migrate reset --force",
-    "import:members": "tsx scripts/import-members.ts"
+    "import:members": "tsx scripts/import-members.ts",
+    "vercel-build": "prisma migrate deploy && next build"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.3",

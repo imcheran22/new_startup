@@ -60,20 +60,43 @@ When there is budget, set `AUTH_PHONE_OTP_ENABLED="true"`, add
 
 ## Going live on the internet
 
-1. Create a free Neon Postgres database. Copy both connection strings into
-   the Vercel project as `DATABASE_URL` (the **pooled** one, with `-pooler`
-   in the host) and `DIRECT_DATABASE_URL` (without). They are not
-   interchangeable — `prisma migrate` needs the direct one, and the running
-   app needs the pooled one.
-2. Set `AUTH_SECRET` (`npx auth secret`), the two Google variables, and
-   `NEXT_PUBLIC_APP_NAME`.
-3. Deploy to Vercel. Run `npm run db:migrate:deploy` against the Neon
-   database once.
-4. Never set `AUTH_DEV_LOGIN_ENABLED` in production — it is ignored there
-   anyway, but do not leave it lying around.
+You can do all of this from a browser — no terminal needed.
 
-The code picks its database driver from the connection string, so nothing
-else changes between your laptop and production.
+**1. Get a database.** Create a free account at neon.tech and make a project.
+From **Connect**, copy two connection strings: the **pooled** one (its host
+contains `-pooler`) and the **direct** one (same string without `-pooler`).
+They are not interchangeable.
+
+**2. Get Google sign-in credentials.** In the Google Cloud console:
+**APIs & Services → Credentials → Create OAuth client ID → Web application**.
+Under *Authorised redirect URIs* add
+`https://YOUR-VERCEL-DOMAIN/api/auth/callback/google`. Free, no card.
+
+**3. Put them in Vercel.** Project → **Settings → Environment Variables**:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | the **pooled** Neon string |
+| `DIRECT_DATABASE_URL` | the **direct** Neon string |
+| `AUTH_SECRET` | any long random string (32+ characters) |
+| `AUTH_GOOGLE_ID` | from step 2 |
+| `AUTH_GOOGLE_SECRET` | from step 2 |
+| `BOOTSTRAP_ADMIN_EMAIL` | the Google address you will sign in with |
+| `NEXT_PUBLIC_APP_NAME` | what the community is called |
+
+**4. Redeploy.** The deploy runs `prisma migrate deploy` before building, so
+the database tables are created for you.
+
+**5. Sign in.** Use the Google account you put in `BOOTSTRAP_ADMIN_EMAIL`.
+That first sign-in creates your admin account. Then delete that variable —
+it only works while no admin exists, but there is no reason to leave it set.
+
+Your live site starts genuinely empty: no members, no listings, no seed data.
+Create invite codes from **Your account → Manage invites**, or bulk-import a
+list with `npm run import:members` if you do have a terminal.
+
+Do not set `AUTH_DEV_LOGIN_ENABLED` in production. It is ignored there
+regardless, but do not leave it lying around.
 
 ## Where the security boundaries are
 
