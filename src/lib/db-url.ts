@@ -61,37 +61,49 @@ export function appDatabaseUrl(): string | null {
   return firstSet(POOLED_KEYS)?.url ?? null;
 }
 
+export type MigrationUrl =
+  | { url: string; problem: null }
+  | { url: null; problem: string };
+
 /**
- * The URL migrations should use.
+ * The URL migrations should use, or a description of why there isn't one.
  *
- * Throws with the actual remedy rather than letting Prisma report "Connection
- * url is empty", which names neither the variable nor the place to set it.
+ * This reports rather than throws, and that is the whole point. Every Prisma
+ * CLI command loads prisma.config.ts, including `prisma generate` — which runs
+ * as postinstall and needs no database whatsoever. A config module that throws
+ * on a missing connection string therefore breaks `npm install` itself, long
+ * before anything wants to connect. The loud failure belongs to the commands
+ * that actually migrate: see scripts/check-db-env.ts, run by `vercel-build`.
  */
-export function migrationDatabaseUrl(): string {
+export function resolveMigrationUrl(): MigrationUrl {
   const direct = firstSet(DIRECT_KEYS);
-  if (direct) return direct.url;
+  if (direct) return { url: direct.url, problem: null };
 
   const pooled = firstSet(POOLED_KEYS);
 
   if (!pooled) {
-    throw new Error(
-      "No database connection string is set, so migrations cannot run.\n" +
+    return {
+      url: null,
+      problem:
+        "No database connection string is set, so migrations cannot run.\n" +
         `Set DATABASE_URL (pooled) and DIRECT_DATABASE_URL (direct).\n${WHERE_TO_SET}`,
-    );
+    };
   }
 
   // A plain Postgres has only one URL and it is fine for migrations. A pooled
   // Neon URL is not: migrate deploy dies partway through with an advisory-lock
   // error that says nothing about the real cause.
   if (isPooledNeonUrl(pooled.url)) {
-    throw new Error(
-      `DIRECT_DATABASE_URL is not set, and ${pooled.key} points at a pooled ` +
+    return {
+      url: null,
+      problem:
+        `DIRECT_DATABASE_URL is not set, and ${pooled.key} points at a pooled ` +
         "endpoint (its host contains '-pooler'). Migrations cannot run " +
         "through PgBouncer.\nCopy the direct connection string from the Neon " +
         "dashboard — the same string without '-pooler' — into " +
         `DIRECT_DATABASE_URL.\n${WHERE_TO_SET}`,
-    );
+    };
   }
 
-  return pooled.url;
+  return { url: pooled.url, problem: null };
 }
