@@ -90,6 +90,17 @@ Under *Authorised redirect URIs* add
 | `BOOTSTRAP_ADMIN_EMAIL` | the Google address you will sign in with |
 | `NEXT_PUBLIC_APP_NAME` | what the community is called |
 
+> **Tick every environment, not just Production.** Vercel scopes each
+> variable to Production, Preview and Development separately, and anything
+> built from a branch other than your production branch is a *Preview* build.
+> A variable ticked Production-only is simply absent there, and the deploy
+> fails at `prisma migrate deploy` before the app is ever built.
+
+If you attached Neon through the Vercel integration rather than by hand, it
+provisions `DATABASE_URL` and `DATABASE_URL_UNPOOLED` for you; Vercel Postgres
+provisions `POSTGRES_PRISMA_URL` and `POSTGRES_URL_NON_POOLING`. Both spellings
+are accepted as-is — see `src/lib/db-url.ts`. You do not need to rename them.
+
 **4. Redeploy.** The deploy runs `prisma migrate deploy` before building, so
 the database tables are created for you.
 

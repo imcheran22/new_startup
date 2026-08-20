@@ -2,6 +2,7 @@ import { PrismaNeon } from "@prisma/adapter-neon";
 import { PrismaPg } from "@prisma/adapter-pg";
 
 import { PrismaClient } from "@/generated/prisma/client";
+import { appDatabaseUrl } from "@/lib/db-url";
 
 /**
  * The database client.
@@ -24,12 +25,15 @@ import { PrismaClient } from "@/generated/prisma/client";
  * Nothing else differs — the schema and queries are identical either way.
  */
 function createPrismaClient(): PrismaClient {
-  const connectionString = process.env.DATABASE_URL;
+  const connectionString = appDatabaseUrl();
 
   if (!connectionString) {
     throw new Error(
-      "DATABASE_URL is not set. Locally: copy .env.example to .env.local. " +
-        "On Vercel: add it under Settings → Environment Variables.",
+      "No database connection string is set. Locally: copy .env.example to " +
+        ".env.local. On Vercel: add DATABASE_URL under Settings → " +
+        "Environment Variables, ticking every environment you deploy — a " +
+        "branch deployment is a Preview build and cannot see a variable " +
+        "scoped to Production alone.",
     );
   }
 
