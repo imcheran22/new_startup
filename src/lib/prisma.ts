@@ -34,6 +34,21 @@ function createPrismaClient(): PrismaClient {
   }
 
   const isNeon = /neon\.(tech|build)/i.test(connectionString);
+  const isDevelopment = process.env.NODE_ENV === "development";
+
+  if (isNeon && typeof globalThis.WebSocket === "undefined") {
+    // @neondatabase/serverless v1 talks WebSocket and picks up the global
+    // constructor. Node 22 has one; Node 20 and below do not, and the failure
+    // surfaces at query time as a bare "WebSocket is not defined" with nothing
+    // pointing at the runtime version. package.json pins engines.node to >=22
+    // so Vercel selects a runtime that has it — this is the guard for when
+    // something overrides that.
+    throw new Error(
+      `This Node runtime (${process.version}) has no global WebSocket, which ` +
+        "the Neon driver requires. Set the project's Node.js version to 22.x " +
+        "(Vercel: Settings → General → Node.js Version).",
+    );
+  }
 
   const adapter = isNeon
     ? new PrismaNeon({ connectionString })
@@ -42,10 +57,14 @@ function createPrismaClient(): PrismaClient {
         // `npm run db:start` runs Prisma's local dev Postgres, which is
         // PGlite — an embedded engine that serves one connection at a time.
         // A page firing eight queries in a Promise.all otherwise kills the
-        // connection mid-flight ("Connection terminated unexpectedly"), so
-        // the pool is pinned to one and queries queue instead. Development
-        // only; Neon pools properly.
-        max: 1,
+        // connection mid-flight ("Connection terminated unexpectedly"), so in
+        // development the pool is pinned to one and queries queue instead.
+        //
+        // This must key off the environment, not off the driver. Any
+        // non-Neon Postgres in production — Supabase, Railway, RDS — also
+        // lands on this adapter, and pinning *that* to a single connection
+        // serialises every query the app makes under load.
+        ...(isDevelopment ? { max: 1 } : {}),
         idleTimeoutMillis: 30_000,
         connectionTimeoutMillis: 15_000,
         keepAlive: true,
@@ -53,7 +72,7 @@ function createPrismaClient(): PrismaClient {
 
   return new PrismaClient({
     adapter,
-    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+    log: isDevelopment ? ["warn", "error"] : ["error"],
   });
 }
 

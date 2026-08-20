@@ -39,19 +39,25 @@ server). Data lives on your disk and never leaves it. Stop it with
 | `npm run bootstrap:admin` | Create or promote the first admin |
 | `npm run import:members` | Bulk-import real members from a CSV |
 
-## Turning on real sign-in (free)
+## Turning on Google sign-in (free)
 
-The app ships with Google sign-in wired up but not configured, so the local
-dev panel stands in. To switch it on:
+Google sign-in is fully built. It switches itself on the moment a client id
+and secret are present, and until then the local dev panel stands in — there
+is no code to write, only credentials to create. Two minutes:
 
 1. Google Cloud console → **APIs & Services → Credentials → Create OAuth
-   client ID → Web application**. It costs nothing.
-2. Add the redirect URIs:
+   client ID → Web application**. It costs nothing and needs no card.
+2. Under *Authorised redirect URIs* add both:
    `http://localhost:3000/api/auth/callback/google` and
    `https://YOUR-DOMAIN/api/auth/callback/google`.
+   These must match exactly — a trailing slash is a different URI to Google.
 3. Put the id and secret in `.env.local` as `AUTH_GOOGLE_ID` and
    `AUTH_GOOGLE_SECRET`, and set `AUTH_DEV_LOGIN_ENABLED="false"`.
 4. Create your own account: `npm run bootstrap:admin -- --email "you@gmail.com" --name "Your Name"`.
+
+Signing in with Google does **not** create an account. `signIn` in
+`src/lib/auth.ts` turns away any address that is not already a member or
+holding a valid invite, which is what keeps the community closed.
 
 Phone OTP is fully built but dormant, because SMS costs money per message.
 When there is budget, set `AUTH_PHONE_OTP_ENABLED="true"`, add
@@ -109,15 +115,21 @@ regardless, but do not leave it lying around.
   OAuth sign-in, which would defeat invite-only membership. `signIn` in
   `src/lib/auth.ts` refuses anyone who is not already a member, unless they
   arrived holding a valid invite — and then only into the waiting room.
-- **Matrimony photos** are stored as object keys, never public URLs, and are
-  served by `/api/photos/[photoId]` which decides per request whether you get
-  the original or a blurred derivative. There is no CSS blur to inspect away.
-  Moderators get **no** blanket bypass: they see an original only while an
-  open report names that member, and that view is written to the audit log.
+- **Matrimony photos** are never public URLs. `/api/photos/[photoId]` decides
+  per request whether you get the original bytes or the blurred derivative,
+  and it **fails closed**: a photo with no derivative degrades to a
+  placeholder rather than falling back to the original. The blur is baked into
+  stored bytes that were downscaled to 64px first, so there is no CSS blur to
+  inspect away and nothing to sharpen back up. Moderators get **no** blanket
+  bypass: they see an original only while an open report names that member,
+  and that view is written to the audit log.
 - **Uploads** are identified by their magic bytes, not the browser's
-  Content-Type. SVG is refused outright (it can carry script). The uploaded
-  filename is discarded in favour of a UUID, so a path-traversal name is not
-  representable.
+  Content-Type. SVG is refused outright (it can carry script). Everything is
+  re-encoded to WebP, which also strips EXIF — including the GPS coordinates
+  of where a photo was taken.
+- **Image bytes live in Postgres**, not on disk. Vercel's filesystem is
+  read-only outside `/tmp`, so disk-backed uploads cannot work there at all.
+  See the note in `src/lib/storage.ts` before moving them to object storage.
 - **Every privileged action** — approvals, rejections, suspensions, business
   verification, report outcomes — writes an `AuditLog` row naming the actor.
 - Role and status ride on the session token and are re-read from the database
@@ -134,9 +146,18 @@ regardless, but do not leave it lying around.
 | 4 | Directory, events, chapters, public landing stats | done |
 | 5 | Mobile audit, rate limits, moderation, CSV import, legal pages | mostly done |
 
-Still open: photo uploads for matrimony profiles reuse the marketplace
-uploader but have no UI yet; the legal pages are structured placeholders that
-need a lawyer; and there is no email notification when an interest arrives.
+Still open: the legal pages are structured placeholders that need a lawyer;
+there is no email or SMS notification when an interest arrives; and phone OTP
+is built but dormant, because SMS costs money per message and no provider has
+been chosen (see `src/lib/sms/index.ts`).
+
+## Node version
+
+Pinned to **Node 22 or newer** in `package.json`. This is not cosmetic: the
+Neon driver speaks WebSocket and picks up the global `WebSocket` constructor,
+which Node 21 and below do not have. On an older runtime every query fails
+with a bare "WebSocket is not defined". On Vercel, check **Settings → General
+→ Node.js Version** if you ever see that.
 
 ## A note on the seed data
 

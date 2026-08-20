@@ -1,35 +1,53 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
+import sharp from "sharp";
 
 /**
- * Uploaded file storage.
+ * Uploaded image processing and storage.
  *
- * Local disk for now, because it costs nothing and needs no account. Files
- * land in `.uploads/`, which is outside `public/` — nothing here is reachable
- * by URL. Every read goes through an authorising route.
+ * Bytes live in Postgres, not on disk. The previous implementation wrote to
+ * `.uploads/` under `process.cwd()`, which works locally and cannot work on
+ * Vercel: the deployment filesystem is read-only outside `/tmp`, so every
+ * upload failed with EROFS, and `/tmp` is per-instance and ephemeral, so
+ * anything written there would be unreadable from the next request anyway.
+ * A `bytea` column is the one option that needs no second account and no
+ * second bill, which is the same reason the rest of this app is on free tiers.
  *
- * Swapping to object storage later means reimplementing `putImage` and the
- * read in those routes; nothing else knows where bytes live.
+ * Everything is re-encoded to WebP on the way in. That does three things at
+ * once: it keeps rows small enough for a database to be a sane place to put
+ * them (a 5MB phone photo lands at 100-300KB), it makes the `image/webp`
+ * Content-Type the routes send actually true, and it strips EXIF — which for
+ * a matrimony profile means stripping the GPS coordinates of someone's home.
+ *
+ * Moving to object storage later means reimplementing `putImage` to return a
+ * key instead of bytes; nothing outside this file and the two image routes
+ * knows where bytes live.
  *
  * Security decisions flagged for review:
  *
- *  1. The uploaded filename is never used. A random UUID plus an extension we
- *     chose from the sniffed type becomes the key, so a file called
- *     "../../server.js" is simply not representable.
+ *  1. The uploaded filename is never used, so a file called "../../server.js"
+ *     is not representable.
  *  2. The content type is verified from the file's own magic bytes, not the
  *     browser-supplied Content-Type header, which is trivially forged.
  *  3. Only JPEG, PNG and WebP are accepted. Notably not SVG — an SVG is a
  *     document that can carry script, and these are served back to members.
- *  4. Size is capped before anything is written.
+ *  4. Size is capped before anything is decoded, and sharp's own pixel limit
+ *     stops a small file that decompresses into a huge bitmap.
+ *  5. The blurred derivative is downscaled to 64px *before* being blurred, so
+ *     the detail is gone from the stored bytes rather than merely hidden.
+ *     There is nothing to sharpen back up.
  */
-
-const UPLOAD_ROOT = path.join(process.cwd(), ".uploads");
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_IMAGES_PER_LISTING = 4;
+
+/** Long edge of a stored image. Plenty for a phone screen, small in a row. */
+const MAX_EDGE = 1600;
+
+/** Long edge of the blurred derivative, before blurring. */
+const BLUR_EDGE = 64;
+
+export const STORED_MIME = "image/webp";
 
 type ImageKind = { ext: "jpg" | "png" | "webp"; mime: string };
 
@@ -61,35 +79,88 @@ function sniffImage(bytes: Uint8Array): ImageKind | null {
   return null;
 }
 
+/**
+ * Copy into a freshly allocated ArrayBuffer.
+ *
+ * Prisma's `Bytes` and the fetch `BodyInit` both want `Uint8Array<ArrayBuffer>`
+ * specifically — a view that cannot be backed by a SharedArrayBuffer. A Buffer
+ * from sharp is `Uint8Array<ArrayBufferLike>`, which TypeScript will not widen
+ * for them, so the copy is what makes the type honest rather than cast away.
+ */
+export function toBytes(source: Uint8Array): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(source.byteLength);
+  out.set(source);
+  return out;
+}
+
 export interface StoredImage {
-  storageKey: string;
+  /** WebP bytes, ready for a Bytes column. */
+  data: Uint8Array<ArrayBuffer>;
   mime: string;
   bytes: number;
+  width: number;
+  height: number;
 }
 
 export type PutImageResult =
   | { ok: true; image: StoredImage }
   | { ok: false; reason: "too_large" | "unsupported_type" | "empty" };
 
-export async function putImage(
-  file: File,
-  folder: "listings" | "profiles",
-): Promise<PutImageResult> {
+/**
+ * Validate, normalise and re-encode an uploaded image.
+ *
+ * `folder` is gone: there is no longer a path to put anything in. Callers pick
+ * the table instead, which is where the distinction actually mattered.
+ */
+export async function putImage(file: File): Promise<PutImageResult> {
   if (file.size === 0) return { ok: false, reason: "empty" };
   if (file.size > MAX_IMAGE_BYTES) return { ok: false, reason: "too_large" };
 
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const kind = sniffImage(bytes);
-  if (!kind) return { ok: false, reason: "unsupported_type" };
+  const raw = new Uint8Array(await file.arrayBuffer());
+  if (!sniffImage(raw)) return { ok: false, reason: "unsupported_type" };
 
-  const storageKey = `${folder}/${randomUUID()}.${kind.ext}`;
-  const target = path.join(UPLOAD_ROOT, storageKey);
+  try {
+    // `rotate()` with no argument applies the EXIF orientation and then drops
+    // the tag, so a portrait photo does not arrive on its side.
+    const { data, info } = await sharp(raw)
+      .rotate()
+      .resize({ width: MAX_EDGE, height: MAX_EDGE, fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 82 })
+      .toBuffer({ resolveWithObject: true });
 
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFile(target, bytes);
+    return {
+      ok: true,
+      image: {
+        data: toBytes(data),
+        mime: STORED_MIME,
+        bytes: data.byteLength,
+        width: info.width,
+        height: info.height,
+      },
+    };
+  } catch {
+    // Magic bytes said it was an image but the decoder disagreed — truncated
+    // upload, or a header glued onto something else.
+    return { ok: false, reason: "unsupported_type" };
+  }
+}
 
-  return {
-    ok: true,
-    image: { storageKey, mime: kind.mime, bytes: file.size },
-  };
+/**
+ * A blurred, thumbnail-sized derivative, safe to show to a viewer who is not
+ * cleared for the original.
+ *
+ * The order matters: downscale to 64px first, then blur. The detail is
+ * destroyed by the resample, not merely obscured by the blur, so no amount of
+ * sharpening recovers a face from these bytes.
+ */
+export async function blurredDerivative(
+  data: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const out = await sharp(data)
+    .resize({ width: BLUR_EDGE, height: BLUR_EDGE, fit: "inside" })
+    .blur(6)
+    .webp({ quality: 55 })
+    .toBuffer();
+
+  return toBytes(out);
 }

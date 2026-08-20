@@ -39,8 +39,8 @@ export async function DevSignInPanel({ callbackUrl }: { callbackUrl: string }) {
         <Badge tone="critical">Dev only</Badge>
       </div>
       <p className="mb-4 text-xs text-text-muted">
-        Google sign-in is not configured yet. Sign in as any seeded member to
-        explore the app. This panel does not exist in a production build.
+        Sign in as any seeded member to explore the app without going through
+        Google. This panel does not exist in a production build.
       </p>
 
       <ul className="mb-4 flex flex-col gap-1.5">

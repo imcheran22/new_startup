@@ -1,5 +1,4 @@
 // Community Marketplace + Matrimony Platform
-// PROPOSED SCHEMA — not yet migrated. Review before `prisma migrate dev`.
 //
 // Conventions:
 //   - cuid() string ids everywhere (safe in URLs, no enumeration)
@@ -476,16 +475,27 @@ model ProfilePhoto {
   id        String @id @default(cuid())
   profileId String
 
-  /// Object-storage key. Deliberately not a public URL — photos are served
-  /// through an authorising route that checks PhotoPrivacy.
+  /// Storage key. Deliberately not a public URL — photos are served through
+  /// an authorising route that checks PhotoPrivacy. Seeded rows use a
+  /// `seed:...` key and carry no bytes; real uploads store bytes below.
   storageKey     String
   /// Pre-generated low-res blurred derivative, safe to show to anyone.
   blurStorageKey String?
-  privacy        PhotoPrivacy @default(MATCH_ONLY)
-  isPrimary      Boolean      @default(false)
-  sortOrder      Int          @default(0)
-  width          Int?
-  height         Int?
+
+  /// WebP bytes. Null only for seeded rows, which render a placeholder.
+  /// Vercel's filesystem is read-only, so uploads cannot live on disk.
+  data     Bytes?
+  /// Blurred derivative bytes. Required before a non-full viewer may see
+  /// anything at all — the route must never fall back to `data`.
+  blurData Bytes?
+  mime     String?
+  bytes    Int?
+
+  privacy   PhotoPrivacy @default(MATCH_ONLY)
+  isPrimary Boolean      @default(false)
+  sortOrder Int          @default(0)
+  width     Int?
+  height    Int?
 
   createdAt DateTime @default(now())
 
@@ -657,12 +667,17 @@ model Listing {
 }
 
 model ListingImage {
-  id         String @id @default(cuid())
-  listingId  String
+  id        String @id @default(cuid())
+  listingId String
+  /// Seeded rows use a `seed:...` key and carry no bytes.
   storageKey String
-  sortOrder  Int    @default(0)
-  width      Int?
-  height     Int?
+  /// WebP bytes. See ProfilePhoto.data for why these are not on disk.
+  data      Bytes?
+  mime      String?
+  bytes     Int?
+  sortOrder Int     @default(0)
+  width     Int?
+  height    Int?
 
   createdAt DateTime @default(now())
 

@@ -1,10 +1,8 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-
 import { getSessionUser } from "@/lib/authz";
 import { resolvePhotoAccess } from "@/lib/photos/access";
 import { isSeedKey, renderPlaceholderSvg } from "@/lib/photos/render";
 import { prisma } from "@/lib/prisma";
+import { toBytes } from "@/lib/storage";
 
 /**
  * The only way a matrimony photograph reaches a browser.
@@ -13,9 +11,13 @@ import { prisma } from "@/lib/prisma";
  * directory, so there is no URL to guess and nothing to un-blur client-side.
  * Access is decided per request by `resolvePhotoAccess`; a viewer who is only
  * cleared for the blurred derivative is physically sent the blurred bytes.
+ *
+ * This route fails closed. It previously served `blurStorageKey ?? storageKey`,
+ * so a photo with no blurred derivative — which was every real upload, because
+ * nothing ever generated one — handed the full-resolution original to a viewer
+ * cleared only for the blur. Now a missing derivative degrades to the abstract
+ * placeholder instead. Bytes are never substituted upwards.
  */
-
-const UPLOAD_ROOT = path.join(process.cwd(), ".uploads");
 
 function svgResponse(svg: string, cacheable: boolean): Response {
   return new Response(svg, {
@@ -26,6 +28,17 @@ function svgResponse(svg: string, cacheable: boolean): Response {
         ? "private, max-age=3600"
         : "private, no-store",
       "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+function imageResponse(data: Uint8Array, mime: string | null): Response {
+  return new Response(toBytes(data), {
+    headers: {
+      "Content-Type": mime ?? "image/webp",
+      "Cache-Control": "private, max-age=3600",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }
@@ -45,7 +58,9 @@ export async function GET(
     where: { id: photoId },
     select: {
       storageKey: true,
-      blurStorageKey: true,
+      data: true,
+      blurData: true,
+      mime: true,
       privacy: true,
       profile: { select: { userId: true, visibility: true } },
     },
@@ -85,34 +100,25 @@ export async function GET(
     });
   }
 
+  const wantsFull = access === "full";
+
+  // Seeded rows carry no bytes; the placeholder renders at either tier.
   if (isSeedKey(photo.storageKey)) {
     return svgResponse(
-      renderPlaceholderSvg(photo.storageKey, access === "full" ? "full" : "blurred"),
+      renderPlaceholderSvg(photo.storageKey, wantsFull ? "full" : "blurred"),
       true,
     );
   }
 
-  const key =
-    access === "full"
-      ? photo.storageKey
-      : (photo.blurStorageKey ?? photo.storageKey);
-
-  // Defence in depth: a crafted key must not be able to walk out of the
-  // upload directory.
-  const resolved = path.resolve(UPLOAD_ROOT, key);
-  if (!resolved.startsWith(UPLOAD_ROOT + path.sep)) {
-    return new Response("Not found", { status: 404 });
+  if (wantsFull) {
+    if (!photo.data) return new Response("Not found", { status: 404 });
+    return imageResponse(photo.data, photo.mime);
   }
 
-  try {
-    const file = await readFile(resolved);
-    return new Response(new Uint8Array(file), {
-      headers: {
-        "Content-Type": "image/webp",
-        "Cache-Control": "private, max-age=3600",
-      },
-    });
-  } catch {
-    return new Response("Not found", { status: 404 });
+  // Blurred tier. No derivative means no photo — never the original.
+  if (!photo.blurData) {
+    return svgResponse(renderPlaceholderSvg(photo.storageKey, "blurred"), true);
   }
+
+  return imageResponse(photo.blurData, photo.mime);
 }

@@ -1,12 +1,18 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { requireActiveMember } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
-import { MAX_IMAGES_PER_LISTING, putImage } from "@/lib/storage";
+import {
+  MAX_IMAGES_PER_LISTING,
+  putImage,
+  type StoredImage,
+} from "@/lib/storage";
 
 /**
  * `FormData.get` returns null for a field the browser did not send — an
@@ -106,9 +112,9 @@ export async function createListingAction(
     .filter((entry): entry is File => entry instanceof File && entry.size > 0)
     .slice(0, MAX_IMAGES_PER_LISTING);
 
-  const storedKeys: string[] = [];
+  const stored: StoredImage[] = [];
   for (const file of files) {
-    const result = await putImage(file, "listings");
+    const result = await putImage(file);
     if (!result.ok) {
       return {
         error:
@@ -117,7 +123,7 @@ export async function createListingAction(
             : "Photos must be JPEG, PNG or WebP.",
       };
     }
-    storedKeys.push(result.image.storageKey);
+    stored.push(result.image);
   }
 
   const listing = await prisma.listing.create({
@@ -134,8 +140,15 @@ export async function createListingAction(
       locationText: data.locationText,
       status: "ACTIVE",
       images: {
-        create: storedKeys.map((storageKey, index) => ({
-          storageKey,
+        create: stored.map((image, index) => ({
+          // Kept for continuity with seeded rows and any future move to
+          // object storage; the bytes themselves are the source of truth.
+          storageKey: `listings/${randomUUID()}.webp`,
+          data: image.data,
+          mime: image.mime,
+          bytes: image.bytes,
+          width: image.width,
+          height: image.height,
           sortOrder: index,
         })),
       },

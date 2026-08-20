@@ -10,6 +10,7 @@ import { setProfileVisibilityAction } from "@/lib/actions/matrimony";
 import { requireActiveMember } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 
+import { PhotoManager } from "./photo-manager";
 import { ProfileForm } from "./profile-form";
 
 export const metadata: Metadata = { title: "My matrimony profile" };
@@ -127,6 +128,15 @@ export default async function MyProfilePage({
           </div>
         </Card>
       ) : null}
+
+      <PhotoManager
+        hasProfile={profile !== null}
+        photos={(profile?.photos ?? []).map((photo) => ({
+          id: photo.id,
+          privacy: photo.privacy,
+          isPrimary: photo.isPrimary,
+        }))}
+      />
 
       <ProfileForm profile={profile} />
     </Container>
